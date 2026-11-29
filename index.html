@@ -344,7 +344,11 @@ const demoFixtures = [
   {id: 8, league: 'Eredivisie', home: 'Ajax', away: 'PSV', xgH: 1.80, xgA: 1.75, date: '2026-11-30 18:30', referee: 'Higler - Sedang', weather: 'Angin, 11°C'},
 ];
 
+let liveFixtures = [];
+let currentFixtureList = [];
 function renderFixtureList(list){
+  currentFixtureList = list; // SIMPAN agar loadMatch bisa ketemu match API live
+  window.currentFixtureList = list;
   let html = '<p class="small"><b>'+list.length+' match ditemukan:</b> Klik salah satu untuk load analisa lengkapnya. <span style="color:#2563EB">Mode: '+(document.getElementById('leagueSel').value==='all'?'SEMUA LIGA - dikelompokkan per liga':'1 Liga')+'</span></p>';
   // Group by league jika Semua Liga
   if(document.getElementById('leagueSel').value==='all'){
@@ -409,7 +413,8 @@ function searchFixtures(){
   fetch(url, {headers:{'x-apisports-key': apiKey}})
     .then(r=>r.json())
     .then(data=>{
-      let list = (data.response||[]).map((m,i)=>({id: m.fixture.id, league: m.league.name, home: m.teams.home.name, away: m.teams.away.name, xgH: 1.60, xgA: 1.30, date: m.fixture.date, referee: (m.fixture.referee||'Belum diumumkan'), weather: 'Data cuaca dari API Cuaca'}));
+      let list = (data.response||[]).map((m,i)=>({id: m.fixture.id, league: m.league.name, home: m.teams.home.name, away: m.teams.away.name, xgH: 1.60, xgA: 1.30, date: m.fixture.date, referee: (m.fixture.referee||'Belum diumumkan'), weather: 'Data cuaca dari API Cuaca', homeId: m.teams.home.id, awayId: m.teams.away.id, fixtureId: m.fixture.id}));
+      liveFixtures = list; window.liveFixtures = list; currentFixtureList = list;
       if(q) list = list.filter(f=> (f.home+' '+f.away).toLowerCase().includes(q));
       if(list.length===0){ document.getElementById('apiStatus').innerHTML = 'Tidak ada match di liga + tanggal itu. Coba ganti tanggal / liga.'; renderFixtureList(demoFixtures); return; }
       renderFixtureList(list);
@@ -422,32 +427,38 @@ function searchFixtures(){
 }
 
 function loadMatch(id){
-  let f = demoFixtures.find(x=>x.id===id);
-  // Cari juga di list yang sedang tampil (kalau dari API live, id-nya beda)
+  id = Number(id);
+  // Cari di 3 tempat: demo, liveFixtures, currentFixtureList (yang tampil di layar)
+  let f = demoFixtures.find(x=>Number(x.id)===id)
+    || (liveFixtures||[]).find(x=>Number(x.id)===id)
+    || (currentFixtureList||[]).find(x=>Number(x.id)===id)
+    || (window.liveFixtures||[]).find(x=>Number(x.id)===id);
   if(!f){
-    let btn = document.querySelector('[data-fixture-id="'+id+'"]');
-    if(btn){
-      f = {home: btn.getAttribute('data-home'), away: btn.getAttribute('data-away'), xgH: 1.65, xgA: 1.35, league: btn.getAttribute('data-league')||'Liga'};
-    } else {
-      showToast('Match ini dari API live, xG akan dihitung dari statistik tim.');
-      return;
-    }
+    showToast('Match tidak ketemu di list. Coba klik Cari Match lagi, lalu klik Analisa.');
+    console.log('loadMatch failed, id=', id, 'live=', liveFixtures, 'current=', currentFixtureList);
+    return;
   }
+  // Kalau dari API live, xG belum ada - pakai estimasi awal 1.60 vs 1.30, nanti di-update dari statistik tim kalau ada
+  if(!f.xgH) f.xgH = 1.60;
+  if(!f.xgA) f.xgA = 1.30;
   // 1. Isi form
   document.getElementById('homeTeam').value = f.home;
   document.getElementById('awayTeam').value = f.away;
   document.getElementById('xgHome').value = f.xgH;
   document.getElementById('xgAway').value = f.xgA;
-  // 2. Update semua label yang masih Arsenal vs Chelsea
+  // 2. Update label + banner
   document.getElementById('currentMatchLabel').innerText = f.home+' vs '+f.away+' - '+f.league;
   let banner = document.getElementById('selectedMatchBanner');
-  banner.style.display='block';
-  banner.innerHTML='✅ Analisa aktif: <b>'+f.home+' vs '+f.away+'</b> ('+f.league+') &bull; xG '+f.xgH+' vs '+f.xgA+' &bull; Wasit: '+f.referee+' &bull; '+f.weather+' - Semua tabel di bawah sudah otomatis update untuk match ini.';
-  // 3. Sembunyikan list fixture biar tidak bingung, ganti jadi ringkasan kecil + tombol lihat lagi
-  document.getElementById('fixtureList').innerHTML = '<p class="small" style="background:#EEF2FF;border-radius:8px;padding:10px">✅ Match dipilih: <b>'+f.home+' vs '+f.away+'</b> ('+f.league+'). Scroll ke bawah, semua analisa di bawah sudah untuk match ini. <button onclick="loadDemoFixtures()" style="background:#fff;border:1px solid #CBD5E1;border-radius:8px;padding:6px 10px;cursor:pointer">Ganti Match Lain</button></p>';
-  // 4. Hitung ulang SEMUA
+  if(banner){
+    banner.style.display='block';
+    banner.innerHTML='✅ Analisa aktif: <b>'+f.home+' vs '+f.away+'</b> ('+f.league+') &bull; xG '+f.xgH+' vs '+f.xgA+' &bull; Wasit: '+(f.referee||'Belum diumumkan')+' &bull; '+(f.weather||'')+' - Semua tabel di bawah sudah otomatis update untuk match ini.';
+  }
+  // 3. Sembunyikan list, ganti ringkasan
+  let fl = document.getElementById('fixtureList');
+  if(fl) fl.innerHTML = '<p class="small" style="background:#EEF2FF;border-radius:8px;padding:10px">✅ Match dipilih: <b>'+f.home+' vs '+f.away+'</b> ('+f.league+'). Scroll ke bawah, semua analisa di bawah sudah untuk match ini. <button onclick="searchFixtures()" style="background:#fff;border:1px solid #CBD5E1;border-radius:8px;padding:6px 10px;cursor:pointer">Ganti Match Lain</button></p>';
+  // 4. Hitung ulang SEMUA - ini yang bikin tabel berubah
   recalc();
-  // 5. Update judul H2H, Live, Skor agar tidak tertinggal Arsenal vs Chelsea
+  // 5. Update judul tab lain
   let h2hTitle = document.querySelector('#tab-h2h h2');
   if(h2hTitle) h2hTitle.innerText = 'H2H & Form - '+f.home+' vs '+f.away;
   let liveTitle = document.querySelector('#tab-live h2');
@@ -455,10 +466,16 @@ function loadMatch(id){
   let skorTitle = document.querySelector('#tab-skor h2');
   if(skorTitle) skorTitle.innerText = 'Correct Score Top 8 + Pencetak Gol - '+f.home+' vs '+f.away;
   showToast('Analisa dimuat: '+f.home+' vs '+f.away+' ('+f.league+'). Semua tabel sudah otomatis update!');
-  // 6. Auto scroll ke Tabel Analisa, BUKAN ke atas lagi (itu yang bikin keliatan tidak berubah)
-  setTimeout(()=>{
-    document.getElementById('analisaCard').scrollIntoView({behavior:'smooth', block:'start'});
-  }, 150);
+  // 6. Auto scroll ke Analisa, BUKAN ke atas
+  setTimeout(()=>{ let el=document.getElementById('analisaCard'); if(el) el.scrollIntoView({behavior:'smooth', block:'start'}); }, 150);
+  // 7. Kalau match dari API live, coba ambil statistik tim untuk refine xG (opsional, kalau gagal tetap pakai estimasi)
+  let apiKey = localStorage.getItem('jontakpor_apifootball_key')||'';
+  if(apiKey && f.fixtureId){
+    fetch('https://v3.football.api-sports.io/fixtures/statistics?fixture='+f.fixtureId, {headers:{'x-apisports-key': apiKey}}).then(r=>r.json()).then(d=>{
+      // Di sini nanti bisa refine xG dari shots on target, dll. Untuk sekarang tampilkan log saja.
+      console.log('Statistik live untuk', f.home, 'vs', f.away, d);
+    }).catch(e=>{ console.log('Gagal ambil statistik, pakai estimasi xG', e); });
+  }
 }
 
 recalc();loadHistory();
